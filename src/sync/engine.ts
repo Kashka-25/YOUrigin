@@ -37,7 +37,12 @@ export function needsFullPull(knownTables: readonly string[] | undefined): boole
 }
 
 const PUSH_BATCH = 200;
-const PUSH_MAX_CHARS = 3_000_000;
+/**
+ * The sync server stops any request after 8 seconds, and pictures are slow to store (reading
+ * 5 took up to 7 s). So changes go out in requests of at most ~1 MB and at most 2 pictures.
+ */
+const PUSH_MAX_CHARS = 1_000_000;
+const PUSH_MAX_PICTURES = 2;
 const PULL_PAGE = 500;
 
 type Rec = Record<string, unknown> & { id: string };
@@ -83,22 +88,31 @@ export class SyncEngine {
     for (let i = 0; i < pending.length; i += PUSH_BATCH) {
       const batch = pending.slice(i, i + PUSH_BATCH);
       const rows = await this.buildRows(batch);
-      // Images make rows large: send in requests of at most ~3 MB.
+      const entryOf = new Map(batch.map((e) => [`${e.tbl}\u0000${e.id}`, e]));
+      // Each request that gets through is settled at once, so if a later one fails the
+      // next sync carries on from there instead of sending everything again.
+      const send = async (chunk: PushRow[]) => {
+        await this.transport.push(chunk);
+        this.outbox.settle(chunk.map((r) => entryOf.get(`${r.tbl}\u0000${r.id}`)).filter((e): e is OutboxEntry => !!e));
+        count += chunk.length;
+      };
       let chunk: PushRow[] = [];
       let size = 0;
+      let pictures = 0;
       for (const r of rows) {
         const n = (r.payload?.length ?? 0) + 200;
-        if (chunk.length && size + n > PUSH_MAX_CHARS) {
-          await this.transport.push(chunk);
+        const picture = r.tbl === 'assets' && !!r.payload;
+        if (chunk.length && (size + n > PUSH_MAX_CHARS || (picture && pictures >= PUSH_MAX_PICTURES))) {
+          await send(chunk);
           chunk = [];
           size = 0;
+          pictures = 0;
         }
         chunk.push(r);
         size += n;
+        if (picture) pictures++;
       }
-      if (chunk.length) await this.transport.push(chunk);
-      this.outbox.settle(batch);
-      count += rows.length;
+      if (chunk.length) await send(chunk);
     }
     return count;
   }

@@ -303,3 +303,51 @@ describe('portfolios', () => {
     expect(needsFullPull([...SYNC_TABLES])).toBe(false);
   });
 });
+
+describe('sending pictures', () => {
+  /** A server that, like the real one, gives up on requests that take too long: here, more than 2 pictures. */
+  class SlowServer extends FakeServer {
+    requests: PushRow[][] = [];
+    failAfter = Infinity;
+    async push(rows: PushRow[]) {
+      if (this.requests.length >= this.failAfter) throw new Error('canceling statement due to statement timeout');
+      if (rows.filter((r) => r.tbl === 'assets' && r.payload).length > 2) throw new Error('canceling statement due to statement timeout');
+      this.requests.push(rows);
+      return super.push(rows);
+    }
+  }
+  const picture = (i: number) => ({ id: `pic-${i}`, name: `photo ${i}.webp`, mime: 'image/webp', dataUrl: `data:image/webp;base64,${'A'.repeat(200_000)}${i}`, width: 1600, height: 2000, bytes: 150_000, createdAt: i, updatedAt: i });
+
+  it('sends a book full of photos a few pictures at a time, so none is too slow for the server', async () => {
+    const server = new SlowServer();
+    const { key } = await createKeyInfo('pass phrase one');
+    const laptop = await device('laptop', server, key);
+    const phone = await device('phone', server, key);
+    await laptop.db.assets.bulkAdd(Array.from({ length: 9 }, (_, i) => picture(i)));
+    await laptop.db.content.add(piece('the poem on the photo'));
+    await laptop.engine.syncOnce();
+    expect(laptop.outbox.size).toBe(0);
+    for (const r of server.requests) {
+      expect(r.filter((x) => x.tbl === 'assets').length).toBeLessThanOrEqual(2);
+      expect(r.reduce((n, x) => n + (x.payload?.length ?? 0), 0)).toBeLessThanOrEqual(1_000_000);
+    }
+    await phone.engine.syncOnce();
+    expect(await phone.db.assets.count()).toBe(9);
+  });
+
+  it('keeps what got through when a later request fails, and carries on from there next time', async () => {
+    const server = new SlowServer();
+    const { key } = await createKeyInfo('pass phrase one');
+    const laptop = await device('laptop', server, key);
+    await laptop.db.assets.bulkAdd(Array.from({ length: 6 }, (_, i) => picture(i)));
+    server.failAfter = 1;
+    await expect(laptop.engine.syncOnce()).rejects.toThrow(/timeout/);
+    expect(laptop.outbox.size).toBe(4);
+    server.failAfter = Infinity;
+    const sentBefore = server.requests.flat().length;
+    await laptop.engine.syncOnce();
+    expect(laptop.outbox.size).toBe(0);
+    // Only the four that were still waiting went out the second time.
+    expect(server.requests.flat().length - sentBefore).toBe(4);
+  });
+});
