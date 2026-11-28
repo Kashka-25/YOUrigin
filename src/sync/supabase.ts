@@ -21,10 +21,18 @@ export function getClient(): Promise<SupabaseClient> {
 export class SupabaseTransport implements SyncTransport {
   constructor(private client: SupabaseClient) {}
 
+  /** Stores changes; a request the database runs out of time on is sent again in halves. */
   async push(rows: PushRow[]): Promise<void> {
     if (!rows.length) return;
     const { error } = await this.client.rpc('yourigin_push', { rows });
-    if (error) throw new Error(error.message);
+    if (!error) return;
+    if (rows.length > 1 && isTimeout(error)) {
+      const mid = Math.ceil(rows.length / 2);
+      await this.push(rows.slice(0, mid));
+      await this.push(rows.slice(mid));
+      return;
+    }
+    throw new Error(error.message);
   }
 
   /**

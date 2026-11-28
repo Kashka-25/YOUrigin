@@ -139,6 +139,7 @@ function friendly(message: string): string {
   if (/not allowed/i.test(message)) return 'This account is not allowed to use YOUrigin sync.';
   if (/OperationError|decrypt/i.test(message)) return 'Could not decrypt synced data — was a different passphrase used on another device?';
   if (/Failed to fetch|NetworkError|network/i.test(message)) return 'Could not reach the sync server. It will try again shortly.';
+  if (/statement timeout|57014/i.test(message)) return 'The sync server took too long with a large picture. It will try again shortly.';
   return message;
 }
 
