@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BriefcaseBusiness, Feather, FolderKanban, FolderOpen, Hash, Library, Menu,
-  Search, MoreHorizontal, ChevronDown, Settings, Share2, Sprout, SpellCheck, Trash2, WifiOff, Orbit, Waypoints, Megaphone, Hammer, PenLine,
+  Search, MoreHorizontal, ChevronDown, Settings, Share2, Sprout, SpellCheck, Trash2, WifiOff, Orbit, Waypoints, Megaphone, Hammer, PenLine, ListChecks,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { SearchPalette } from './SearchPalette';
@@ -31,6 +31,7 @@ const MORE: NavDef[] = [
   { to: '/tags', label: 'Tags', icon: Hash },
   { to: '/orphans', label: 'Unsorted', icon: Sprout },
   { to: '/spelling', label: 'Spelling', icon: SpellCheck },
+  { to: '/checklists', label: 'Checklists', icon: ListChecks },
   { to: '/portfolios', label: 'Portfolios', icon: BriefcaseBusiness },
   { to: '/shared', label: 'Shared to YOU', icon: Share2 },
   { to: '/build-notes', label: 'Build notes', icon: Hammer },

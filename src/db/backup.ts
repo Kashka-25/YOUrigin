@@ -22,6 +22,8 @@ const TABLES = [
   'clipInfo',
   'textStyles',
   'postAccounts',
+  'checklists',
+  'checklistItems',
   'settings',
 ] as const;
 type TableName = (typeof TABLES)[number];

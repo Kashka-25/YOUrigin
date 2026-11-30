@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FolderOpen, ImagePlus, Images, Lightbulb, Move, Plus, Upload } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, FolderOpen, ImagePlus, Images, Lightbulb, ListChecks, Move, Plus, Upload } from 'lucide-react';
 import { EmptyState, Spinner } from '../components/ui';
 import { useToast } from '../components/Toast';
 import { combinePosts, createPost, deletePost, movePostInFeed, setPostStatus, usePosts } from '../db/posts';
@@ -880,6 +880,9 @@ export function Posts() {
           <h1 className="page-title">Posts</h1>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link to="/checklists" className="btn">
+            <ListChecks size={16} /> Checklists
+          </Link>
           {/* Importing and exporting fold into one menu, so the page stays quiet. */}
           <details className="group relative" ref={filesMenu}>
             <summary className="btn list-none [&::-webkit-details-marker]:hidden" aria-label="Import and export">

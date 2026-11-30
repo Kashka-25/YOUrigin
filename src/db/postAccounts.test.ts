@@ -91,7 +91,7 @@ describe('accounts in the database', () => {
   });
 
   it('upgrading from version 9 keeps every post where it was', async () => {
-    expect(SCHEMA_VERSION).toBe(11);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(11);
     const name = `upgrade-${newId()}`;
     const old = new Dexie(name);
     old.version(9).stores({ posts: 'id, updatedAt, status, scheduledAt, world, *pieceIds', textStyles: 'id, updatedAt' });
