@@ -22,12 +22,13 @@ import type { Portfolio } from '../portfolio/model';
 import type { Post } from '../posts/model';
 import type { TextStyle } from '../posts/textLayers';
 import { FIRST_ACCOUNTS, type PostAccount } from '../posts/accounts';
+import type { Checklist, ChecklistItem } from '../checklists/model';
 import { BUILT_IN_FAMILIES, BUILT_IN_TEMPLATES } from '../domain/constants';
 import { installChangeTracking, untracked } from '../sync/tracking';
 import { DEMO, DEMO_DB_NAME } from '../demo/mode';
 import { appOutbox, isSyncEnabled } from '../sync/runtime';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 /**
  * One-time, non-destructive migration: each existing standalone Work gets a
@@ -107,6 +108,8 @@ export class YOUriginDB extends Dexie {
   clipChunks!: Table<ClipChunk, [string, number]>;
   textStyles!: Table<TextStyle, string>;
   postAccounts!: Table<PostAccount, string>;
+  checklists!: Table<Checklist, string>;
+  checklistItems!: Table<ChecklistItem, string>;
 
   constructor(name = 'yourigin') {
     super(name);
@@ -165,6 +168,9 @@ export class YOUriginDB extends Dexie {
         const saved = tx.table('postAccounts') as Table<PostAccount, string>;
         for (const a of FIRST_ACCOUNTS) if (!(await saved.get(a.id))) await saved.add(a);
       });
+    // v12: Checklists to work through and tick off (synced). Items are their own rows, so a tick
+    // on one device never overwrites a tick made on another.
+    this.version(12).stores({ checklists: 'id, updatedAt', checklistItems: 'id, updatedAt, checklistId' });
   }
 }
 
