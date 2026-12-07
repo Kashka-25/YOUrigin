@@ -15,6 +15,9 @@ class FakeServer implements SyncTransport {
   /** When set, the next push gets its revision numbers now but becomes visible only on `release()`, like a slow save. */
   holdNext = false;
   private held: (() => void) | null = null;
+  private onHeld: (() => void) | null = null;
+  /** Resolves once a push is being held. */
+  heldPush = () => new Promise<void>((resolve) => (this.held ? resolve() : (this.onHeld = resolve)));
   async push(rows: PushRow[]) {
     const accepted: RemoteRow[] = [];
     for (const r of rows) {
@@ -24,7 +27,11 @@ class FakeServer implements SyncTransport {
     const commit = () => accepted.forEach((r) => this.rows.set(`${r.tbl}:${r.id}`, r));
     if (!this.holdNext) return commit();
     this.holdNext = false;
-    await new Promise<void>((resolve) => (this.held = () => (commit(), resolve())));
+    await new Promise<void>((resolve) => {
+      this.held = () => (commit(), resolve());
+      this.onHeld?.();
+      this.onHeld = null;
+    });
   }
   release() {
     this.held?.();
@@ -275,7 +282,7 @@ describe('two-device sync', () => {
     await laptop.db.content.add(slow);
     server.holdNext = true;
     const saving = laptop.engine.syncOnce();
-    await new Promise((r) => setTimeout(r, 0));
+    await server.heldPush();
     // …the phone saves something quick and pulls, past the laptop's revision…
     const quick = piece('quick note on the phone');
     await phone.db.content.add(quick);
