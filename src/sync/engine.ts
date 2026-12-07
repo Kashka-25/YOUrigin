@@ -20,11 +20,23 @@ export type PushRow = Omit<RemoteRow, 'rev'>;
 export interface SyncTransport {
   push(rows: PushRow[]): Promise<void>;
   pull(afterRev: number, limit: number): Promise<RemoteRow[]>;
+  /** The records that currently hold exactly these revisions (any the account can see). */
+  pullRevs(revs: number[]): Promise<RemoteRow[]>;
+}
+
+/** A revision the cursor passed without receiving it: it may belong to a change still being saved. */
+export interface RevGap {
+  rev: number;
+  /** When it was first noticed (ms). */
+  since: number;
 }
 
 export interface SyncCursor {
   get(): Promise<number>;
   set(rev: number): Promise<void>;
+  /** Optional: where skipped revisions are kept, so they are checked again on later syncs. */
+  getGaps?(): Promise<RevGap[]>;
+  setGaps?(gaps: RevGap[]): Promise<void>;
 }
 
 /**
@@ -44,6 +56,18 @@ const PUSH_BATCH = 200;
 const PUSH_MAX_CHARS = 1_000_000;
 const PUSH_MAX_PICTURES = 2;
 const PULL_PAGE = 500;
+/**
+ * Revisions are numbered when a change is saved but become visible only when the save
+ * finishes, and a big save (pictures) can take seconds. Another device that pulls in
+ * between sees the later numbers first and moves its cursor past the one still being
+ * saved. Such skipped numbers are checked again on later syncs until they turn up, or
+ * until a check at least GAP_SETTLE_MS after they were noticed still finds nothing
+ * (the save failed, it was another account's, or the record changed again and got a new number).
+ */
+const GAP_SETTLE_MS = 60_000;
+/** Holes wider than this are not from a save in progress (pushes are at most PUSH_BATCH records). */
+const GAP_MAX_WIDTH = 1_000;
+const GAP_MAX_KEPT = 5_000;
 
 type Rec = Record<string, unknown> & { id: string };
 
@@ -139,12 +163,37 @@ export class SyncEngine {
   async pull(): Promise<number> {
     let after = await this.cursor.get();
     let total = 0;
+    const tracksGaps = !!(this.cursor.getGaps && this.cursor.setGaps);
+    // Gaps above the cursor are left over from before a reset: everything is pulled again anyway.
+    let gaps = tracksGaps ? ((await this.cursor.getGaps!()) ?? []).filter((g) => g.rev <= after) : [];
+    if (gaps.length) {
+      const now = Date.now();
+      const found = await this.transport.pullRevs(gaps.map((g) => g.rev));
+      if (found.length) {
+        await this.apply(found);
+        total += found.length;
+      }
+      const got = new Set(found.map((r) => r.rev));
+      gaps = gaps.filter((g) => !got.has(g.rev) && now - g.since < GAP_SETTLE_MS);
+      await this.cursor.setGaps!(gaps);
+    }
     for (;;) {
       const page = await this.transport.pull(after, PULL_PAGE);
       if (!page.length) break;
       await this.apply(page);
+      if (tracksGaps && after > 0) {
+        // A first pull (cursor 0) only meets changes saved long ago, so it records no gaps.
+        const now = Date.now();
+        let prev = after;
+        for (const r of page) {
+          if (r.rev - prev - 1 <= GAP_MAX_WIDTH) for (let v = prev + 1; v < r.rev; v++) gaps.push({ rev: v, since: now });
+          prev = r.rev;
+        }
+        if (gaps.length > GAP_MAX_KEPT) gaps = gaps.slice(-GAP_MAX_KEPT);
+      }
       after = page[page.length - 1].rev;
       await this.cursor.set(after);
+      if (tracksGaps) await this.cursor.setGaps!(gaps);
       total += page.length;
       // A page can be shorter than PULL_PAGE because the transport keeps pages light,
       // so keep asking until nothing new is left.
@@ -161,6 +210,7 @@ export class SyncEngine {
     const deletes = new Map<SyncTable, string[]>();
     const unpushedLocalEdit = new Set<string>();
     for (const r of latest.values()) {
+      this.outbox.observe(r.updated_at);
       if (!(SYNC_TABLES as readonly string[]).includes(r.tbl)) continue;
       const tbl = r.tbl as SyncTable;
       const local = this.outbox.get(tbl, r.id);

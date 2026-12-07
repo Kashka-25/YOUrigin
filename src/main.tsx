@@ -21,4 +21,6 @@ ensureBuiltIns()
     finishSplash();
     // The demo never syncs.
     if (!DEMO) void startSync();
+    // Ask the browser not to clear the library (and unsent changes) when the device runs low on space.
+    if (!DEMO) void navigator.storage?.persist?.().catch(() => undefined);
   });

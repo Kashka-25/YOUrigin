@@ -77,7 +77,7 @@ export function installChangeTracking(db: Dexie, outbox: Outbox, isEnabled: () =
               }
 
               const res = await table.mutate(req);
-              const at = Date.now();
+              const at = outbox.now();
               const ok = (i: number) => !res.failures[i];
               let ids: string[] = [];
               if (req.type === 'add' || req.type === 'put') {
