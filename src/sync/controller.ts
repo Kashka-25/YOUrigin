@@ -60,6 +60,8 @@ async function buildEngine(key: CryptoKey): Promise<SyncEngine> {
       return (await getState('cursor')) ?? 0;
     },
     set: (rev) => setState('cursor', rev),
+    getGaps: async () => (await getState('gaps')) ?? [],
+    setGaps: (gaps) => setState('gaps', gaps),
   });
 }
 

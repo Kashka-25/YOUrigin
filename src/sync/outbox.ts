@@ -22,6 +22,8 @@ export interface KeyValueStore {
 export class Outbox {
   private entries: Map<string, OutboxEntry>;
   private listeners = new Set<Listener>();
+  /** The newest change time seen from any device (see `now`). */
+  private clock = 0;
 
   constructor(
     private storageKey: string,
@@ -33,6 +35,32 @@ export class Outbox {
       if (raw) for (const e of JSON.parse(raw) as OutboxEntry[]) this.entries.set(keyOf(e.tbl, e.id), e);
     } catch {
       /* corrupt or unavailable: start empty */
+    }
+    try {
+      this.clock = Number(this.store?.getItem(`${storageKey}.clock`)) || 0;
+    } catch {
+      /* unavailable */
+    }
+  }
+
+  /**
+   * The time to stamp a local change with: the device clock, but always later than
+   * any change already received from another device. Without this, a device whose clock
+   * runs behind would lose its newer edit on the server (last write wins) while still
+   * showing it, so the two devices would quietly disagree for good.
+   */
+  now(): number {
+    return Math.max(Date.now(), this.clock + 1);
+  }
+
+  /** Records the change time of a version received from the server. */
+  observe(at: number): void {
+    if (!(at > this.clock)) return;
+    this.clock = at;
+    try {
+      this.store?.setItem(`${this.storageKey}.clock`, String(at));
+    } catch {
+      /* storage unavailable */
     }
   }
 

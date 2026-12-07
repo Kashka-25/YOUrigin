@@ -85,6 +85,32 @@ export class SupabaseTransport implements SyncTransport {
     return out;
   }
 
+  /**
+   * Records at exactly these revisions: ones another device was still saving when this
+   * device last pulled past them. Usually none or a few, so content comes one record at a time.
+   */
+  async pullRevs(revs: number[]): Promise<RemoteRow[]> {
+    const out: RemoteRow[] = [];
+    for (let i = 0; i < revs.length; i += 200) {
+      const { data, error } = await this.client
+        .from('yourigin_records')
+        .select('tbl,id,updated_at,deleted,iv,rev')
+        .in('rev', revs.slice(i, i + 200))
+        .order('rev', { ascending: true });
+      if (error) throw new Error(error.message);
+      for (const r of data ?? []) {
+        const m = { ...r, updated_at: Number(r.updated_at), rev: Number(r.rev) } as Omit<RemoteRow, 'payload'>;
+        if (m.deleted) {
+          out.push({ ...m, payload: null });
+          continue;
+        }
+        const payload = (await this.payloads([m.rev])).get(m.rev);
+        if (payload !== undefined) out.push({ ...m, payload });
+      }
+    }
+    return out;
+  }
+
   /** Content for these revisions (ascending), splitting the request if the database runs out of time. */
   private async payloads(revs: number[]): Promise<Map<number, string>> {
     const { data, error } = await this.client

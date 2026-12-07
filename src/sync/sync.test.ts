@@ -3,7 +3,7 @@ import { YOUriginDB, ensureBuiltIns } from '../db/db';
 import { Outbox, type KeyValueStore } from './outbox';
 import { installChangeTracking, SYNC_TABLES } from './tracking';
 import { newPortfolio } from '../portfolio/model';
-import { needsFullPull, SyncEngine, type PushRow, type RemoteRow, type SyncTransport } from './engine';
+import { needsFullPull, SyncEngine, type PushRow, type RemoteRow, type RevGap, type SyncTransport } from './engine';
 import { createKeyInfo, unlockWithPassphrase } from './crypto';
 import { newId } from '../domain/text';
 import type { ContentItem, Tag } from '../domain/types';
@@ -12,15 +12,29 @@ import type { ContentItem, Tag } from '../domain/types';
 class FakeServer implements SyncTransport {
   rows = new Map<string, RemoteRow>();
   private rev = 0;
+  /** When set, the next push gets its revision numbers now but becomes visible only on `release()`, like a slow save. */
+  holdNext = false;
+  private held: (() => void) | null = null;
   async push(rows: PushRow[]) {
+    const accepted: RemoteRow[] = [];
     for (const r of rows) {
-      const k = `${r.tbl}:${r.id}`;
-      const prev = this.rows.get(k);
-      if (!prev || r.updated_at > prev.updated_at) this.rows.set(k, { ...r, rev: ++this.rev });
+      const prev = this.rows.get(`${r.tbl}:${r.id}`);
+      if (!prev || r.updated_at > prev.updated_at) accepted.push({ ...r, rev: ++this.rev });
     }
+    const commit = () => accepted.forEach((r) => this.rows.set(`${r.tbl}:${r.id}`, r));
+    if (!this.holdNext) return commit();
+    this.holdNext = false;
+    await new Promise<void>((resolve) => (this.held = () => (commit(), resolve())));
+  }
+  release() {
+    this.held?.();
+    this.held = null;
   }
   async pull(after: number, limit: number) {
     return [...this.rows.values()].filter((r) => r.rev > after).sort((a, b) => a.rev - b.rev).slice(0, limit);
+  }
+  async pullRevs(revs: number[]) {
+    return [...this.rows.values()].filter((r) => revs.includes(r.rev));
   }
 }
 
@@ -44,7 +58,13 @@ async function device(name: string, server: FakeServer, key: CryptoKey) {
   await db.open();
   await ensureBuiltIns(db);
   let cursor = 0;
-  const engine = new SyncEngine(db, outbox, server, key, { get: async () => cursor, set: async (r) => void (cursor = r) });
+  let gaps: RevGap[] = [];
+  const engine = new SyncEngine(db, outbox, server, key, {
+    get: async () => cursor,
+    set: async (r) => void (cursor = r),
+    getGaps: async () => gaps,
+    setGaps: async (g) => void (gaps = g),
+  });
   return { db, outbox, engine };
 }
 
@@ -211,6 +231,64 @@ describe('two-device sync', () => {
     await a.engine.syncOnce();
     expect((await a.db.content.get(p.id))?.body).toBe('B edit (later)');
     expect((await b.db.content.get(p.id))?.body).toBe('B edit (later)');
+  });
+
+  it('an edit made after receiving a change wins, even on a device whose clock runs behind', async () => {
+    const server = new FakeServer();
+    const { key } = await createKeyInfo('pass phrase one');
+    const laptop = await device('laptop', server, key);
+    const phone = await device('phone', server, key);
+    const p = piece('original');
+    await laptop.db.content.add(p);
+    await laptop.engine.syncOnce();
+    await phone.engine.syncOnce();
+
+    // The phone's clock is 5 minutes behind the laptop's.
+    const realNow = Date.now;
+    await laptop.db.content.update(p.id, { body: 'laptop edit' });
+    await laptop.engine.syncOnce();
+    Date.now = () => realNow() - 5 * 60_000;
+    try {
+      await phone.engine.syncOnce();
+      expect((await phone.db.content.get(p.id))?.body).toBe('laptop edit');
+      await phone.db.content.update(p.id, { body: 'phone edit, made afterwards' });
+      await phone.engine.syncOnce();
+    } finally {
+      Date.now = realNow;
+    }
+    await laptop.engine.syncOnce();
+    expect((await laptop.db.content.get(p.id))?.body).toBe('phone edit, made afterwards');
+    expect((await phone.db.content.get(p.id))?.body).toBe('phone edit, made afterwards');
+  });
+
+  it('a change still being saved while the other device pulls is not skipped', async () => {
+    const server = new FakeServer();
+    const { key } = await createKeyInfo('pass phrase one');
+    const laptop = await device('laptop', server, key);
+    const phone = await device('phone', server, key);
+    await laptop.db.content.add(piece('warm-up'));
+    await laptop.engine.syncOnce();
+    await phone.engine.syncOnce();
+
+    // The laptop starts a slow save (say, photos)…
+    const slow = piece('saved slowly on the laptop');
+    await laptop.db.content.add(slow);
+    server.holdNext = true;
+    const saving = laptop.engine.syncOnce();
+    await new Promise((r) => setTimeout(r, 0));
+    // …the phone saves something quick and pulls, past the laptop's revision…
+    const quick = piece('quick note on the phone');
+    await phone.db.content.add(quick);
+    await phone.engine.syncOnce();
+    await phone.engine.syncOnce();
+    // …then the laptop's save finishes.
+    server.release();
+    await saving;
+
+    await phone.engine.syncOnce();
+    expect((await phone.db.content.get(slow.id))?.body).toBe('saved slowly on the laptop');
+    await laptop.engine.syncOnce();
+    expect((await laptop.db.content.get(quick.id))?.body).toBe('quick note on the phone');
   });
 
   it('saves the losing offline edit to History instead of losing it', async () => {

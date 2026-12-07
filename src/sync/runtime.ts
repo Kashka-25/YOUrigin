@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import { Outbox } from './outbox';
 import { DEMO } from '../demo/mode';
+import type { RevGap } from './engine';
 
 // Device-local sync bookkeeping. Deliberately separate from the library
 // database so it is never included in backups or synced itself.
@@ -57,6 +58,8 @@ export interface SyncState {
   lastSyncedAt?: number;
   /** The synced tables this device's cursor has seen. A new one means pulling everything once. */
   syncedTables?: string[];
+  /** Revisions the cursor passed that may still arrive (see engine.ts). */
+  gaps?: RevGap[];
 }
 
 export async function getState<K extends keyof SyncState>(key: K): Promise<SyncState[K] | undefined> {
